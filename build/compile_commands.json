@@ -1,0 +1,8 @@
+[
+{
+  "directory": "D:/7weeks/my-cpp-project/cpp-study/11.8mission/build",
+  "command": "C:\\mingw64\\bin\\c++.exe -isystem D:/opencv-mingw/include -std=gnu++17 -o CMakeFiles\\11.8work_demo.dir\\main.cpp.obj -c D:\\7weeks\\my-cpp-project\\cpp-study\\11.8mission\\main.cpp",
+  "file": "D:/7weeks/my-cpp-project/cpp-study/11.8mission/main.cpp",
+  "output": "D:/7weeks/my-cpp-project/cpp-study/11.8mission/build/CMakeFiles/11.8work_demo.dir/main.cpp.obj"
+}
+]
