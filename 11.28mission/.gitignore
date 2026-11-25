@@ -1,0 +1,19 @@
+﻿# 构建产物
+build/
+bulid/
+*.exe
+*.dll
+*.obj
+*.d
+*.a
+compile_commands.json
+
+# 输入视频与中间调试图
+videos/
+output/mask.png
+output/hsv.png
+output/opened.png
+output/pose_debug.png
+output/result.png
+output/result1.png
+output/result2.png
