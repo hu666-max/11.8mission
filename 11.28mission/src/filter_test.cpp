@@ -36,13 +36,13 @@ vector<double> filterAll(const vector<double>& x,double alpha){
 void report(const vector<double>& obs, const vector<double>& ref, const vector<double>& filt){
     // 写 filter_test.csv
     ofstream out("output/filter_test.csv");
-    out << "n,time_s,observed_m,reference_m,filtered_m\n";
+    out << "n,time_s,reference_m,observed_m,filtered_m\n";
     for (size_t n = 0; n < obs.size(); ++n) {
         char line[256];
         snprintf(line, sizeof(line), "%zu,%.4f,%.6f,%.6f,%.6f\n",
-                 n, n / 100.0, obs[n], ref[n], filt[n]);
+                 n, n / 100.0, ref[n] , obs[n], filt[n]);
         out << line;
     }
     out.close();
-    printf("\n已写出 output/filter_test.csv（%zu 行）\n", obs.size());
+    printf("\n已写出 output/filter_test.csv(%zu 行)\n", obs.size());
 };

@@ -45,7 +45,9 @@ struct StateFit {
 std::vector<Observation> loadObservations(const std::string& path);
 
 // 主拟合：给定观测集合，估 C、a、theta0、omega，并比较两种相位映射
-StateFit estimateState(const std::vector<Observation>& obs, bool verbose = true);
+// forcedMapping >= 0 时强制使用该映射（题目要求映射选定后保持本次运行不变）
+StateFit estimateState(const std::vector<Observation>& obs, bool verbose = true,
+                       int forcedMapping = -1);
 
 // 逐帧因果拟合：fits[f] 只用“第 f 帧及之前、且落在窗口内”的观测
 // 返回长度 maxFrame+1 的数组；尚无有效拟合的帧 ok=false

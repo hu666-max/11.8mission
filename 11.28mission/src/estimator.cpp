@@ -151,7 +151,7 @@ static vector<double> unwrapPhase(vector<double> th) {
 }
 
 // ---------------------------------------------------------------- 主拟合
-StateFit estimateState(const vector<Observation>& obsIn, bool verbose) {
+StateFit estimateState(const vector<Observation>& obsIn, bool verbose, int forcedMapping) {
     StateFit fit;
     if (obsIn.size() < 60) return fit;
 
@@ -239,6 +239,7 @@ StateFit estimateState(const vector<Observation>& obsIn, bool verbose) {
     StateFit best;
     double bestRmse = 1e18;
     for (int m = 0; m < 2; ++m) {
+        if (forcedMapping >= 0 && m != forcedMapping) continue;   // 映射已锁定
         // 逐点相位
         vector<double> th(obs.size());
         for (size_t i = 0; i < obs.size(); ++i) {
@@ -277,11 +278,16 @@ StateFit estimateState(const vector<Observation>& obsIn, bool verbose) {
     }
     if (bestRmse > 1e17) return fit;
 
-    // 8) 映射判定
-    double lo = min(fit.rmse_map[0], fit.rmse_map[1]);
-    double hi = max(fit.rmse_map[0], fit.rmse_map[1]);
-    fit.mapping_decided = (lo < hi) && (lo <= 0.9 * hi);
-    if (!fit.mapping_decided) best.mapping = -1;   // 不作判定
+    // 8) 映射判定：已锁定时直接沿用
+    if (forcedMapping >= 0) {
+        fit.mapping_decided = true;
+        fit.rmse_map[forcedMapping] = bestRmse;
+    } else {
+        double lo = min(fit.rmse_map[0], fit.rmse_map[1]);
+        double hi = max(fit.rmse_map[0], fit.rmse_map[1]);
+        fit.mapping_decided = (lo < hi) && (lo <= 0.9 * hi);
+        if (!fit.mapping_decided) best.mapping = -1;   // 不作判定
+    }
 
     best.ok      = true;
     best.rmse    = bestRmse;
@@ -321,6 +327,7 @@ vector<StateFit> causalFits(const vector<Observation>& obs, int maxFrame,
     vector<StateFit> fits(maxFrame + 1);
     StateFit cur;
     bool have = false;
+    int  chosen = -1;      // 首次判定后锁定，符合“映射选定后保持不变”
 
     for (int f = 0; f <= maxFrame; ++f) {
         if (!have || f % stride == 0) {
@@ -330,14 +337,20 @@ vector<StateFit> causalFits(const vector<Observation>& obs, int maxFrame,
                 if (o.frame_id >= f - win + 1) w.push_back(o);
             }
             if (w.size() >= 60) {
-                StateFit s = estimateState(w, false);
+                StateFit s = estimateState(w, false, chosen);
                 // 只接受几何合理的窗口：三层都有足够样本、轴确实朝 -Y
                 bool sane = s.ok
                          && s.layer_count[0] >= 10
                          && s.layer_count[1] >= 10
                          && s.layer_count[2] >= 10
                          && s.a[1] < -0.9;
-                if (sane) { cur = s; have = true; }
+                // 恒角速度装置：相邻窗口的 omega 不应突变
+                if (sane && have && fabs(s.omega - cur.omega) > 2.0) sane = false;
+                if (sane) {
+                    cur = s;
+                    have = true;
+                    if (chosen < 0 && s.mapping_decided) chosen = s.mapping;
+                }
             }
         }
         if (have) fits[f] = cur;

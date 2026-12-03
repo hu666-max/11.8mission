@@ -9,6 +9,8 @@
 #include "estimator.h"
 #include "filter_test.h"
 #include "postproc.h"
+#include "report.h"
+#include "figure.h"
 #include <fstream>
 #include <cmath>
 #include <cstring>
@@ -279,7 +281,7 @@ static int runStates(int maskStart, int maskEnd) {
     ofstream out("output/states.csv");
     out << "frame_id,time_s,state_status,segment_id,primary_plate_id,"
            "rotation_center_x_m,rotation_center_y_m,rotation_center_z_m,"
-           "axis_x,axis_y,axis_z,theta_rad,omega_rad_s\n";
+           "axis_x,axis_y,axis_z,theta_rad,omega_rad_s,phase_mapping\n";
 
     const int WIN = 240;
     const int STRIDE = 30;
@@ -289,7 +291,7 @@ static int runStates(int maskStart, int maskEnd) {
     bool have = false;
     double offset = 0.0;
     bool firstValid = true;
-    int segment = 0, segmentRolled = 0;
+    int segment = 0, lastValidFrame = -1;
     int cnt[5] = {0, 0, 0, 0, 0};
 
     // 逐帧因果拟合（与 assoc 模式共用同一份实现）
@@ -356,9 +358,9 @@ static int runStates(int maskStart, int maskEnd) {
         }
 
         if (strcmp(status, "valid") == 0) {
-            if (segmentRolled) { ++segment; segmentRolled = 0; }
-        } else if (!firstValid) {
-            segmentRolled = 1;
+            // 只有长时间断档（>1 s）才视为重新初始化、开新段
+            if (lastValidFrame >= 0 && (f - lastValidFrame) > (int)(fps * 1.0)) ++segment;
+            lastValidFrame = f;
         }
 
         char line[512];
@@ -371,13 +373,14 @@ static int runStates(int maskStart, int maskEnd) {
                 break;
             }
             snprintf(line, sizeof(line),
-                     "%d,%.6f,valid,%d,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                     "%d,%.6f,valid,%d,%s,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%s\n",
                      f, t, segment, plateName[li],
                      cur.C[0], cur.C[1], cur.C[2],
-                     cur.a[0], cur.a[1], cur.a[2], thetaOut, cur.omega);
+                     cur.a[0], cur.a[1], cur.a[2], thetaOut, cur.omega,
+                     cur.mapping == 0 ? "A" : "B");
             cnt[0]++;
         } else {
-            snprintf(line, sizeof(line), "%d,%.6f,%s,,,,,,,,,,\n", f, t, status);
+            snprintf(line, sizeof(line), "%d,%.6f,%s,,,,,,,,,,,\n", f, t, status);
             if (!strcmp(status, "initializing")) cnt[1]++;
             else if (!strcmp(status, "no_observation")) cnt[2]++;
             else if (!strcmp(status, "association_uncertain")) cnt[3]++;
@@ -411,27 +414,39 @@ static int runAll() {
     namespace fs = std::filesystem;
     const fs::copy_options OW = fs::copy_options::overwrite_existing;
 
-    printf("=== 1/5 视频处理：检测 + PnP → observations.csv ===\n");
+    printf("=== 1/7 视频处理：检测 + PnP → observations.csv ===\n");
     if (runVideo("videos/outpost.avi", 1000000) != 0) return -1;
 
-    printf("\n=== 2/5 状态估计（正常运行）→ states.csv ===\n");
+    printf("\n=== 2/7 状态估计（正常运行）→ states.csv ===\n");
     if (runStates(-1, -1) != 0) return -1;
     fs::copy_file("output/states.csv", "output/states_normal.csv", OW);
 
-    printf("\n=== 3/5 状态估计（屏蔽 1200~1259）→ states_masked.csv ===\n");
+    printf("\n=== 3/7 状态估计（屏蔽 1200~1259）→ states_masked.csv ===\n");
     if (runStates(1200, 1260) != 0) return -1;
     fs::copy_file("output/states.csv", "output/states_masked.csv", OW);
     fs::copy_file("output/states_normal.csv", "output/states.csv", OW);
     fs::remove("output/states_normal.csv");
 
-    printf("\n=== 4/5 板号关联 + 距离滤波 → observations.csv ===\n");
+    printf("\n=== 4/7 板号关联 + 距离滤波 → observations(_masked).csv ===\n");
     if (postProcessObservations("output/observations.csv",
-                                "output/observations_filled.csv") != 0) return -1;
+                                "output/observations_filled.csv",
+                                "output/states.csv") != 0) return -1;
     fs::copy_file("output/observations_filled.csv", "output/observations.csv", OW);
     fs::remove("output/observations_filled.csv");
 
-    printf("\n=== 5/5 滤波定量测试 → filter_test.csv ===\n");
-    return runFilterTest();
+    // 屏蔽运行：用 states_masked.csv 作状态来源，且 1200~1259 帧不写候选记录
+    if (postProcessObservations("output/observations.csv",
+                                "output/observations_masked.csv",
+                                "output/states_masked.csv", 1200, 1260) != 0) return -1;
+
+    printf("\n=== 5/7 滤波定量测试 → filter_test.csv ===\n");
+    if (runFilterTest() != 0) return -1;
+
+    printf("\n=== 6/7 验证统计 → verify_report.txt ===\n");
+    if (writeReport() != 0) return -1;
+
+    printf("\n=== 7/7 验证图表 → fig_*.png ===\n");
+    return writeFigures();
 }
 
 int main(int argc, char** argv) {
@@ -471,10 +486,16 @@ int main(int argc, char** argv) {
     if (mode == "analysis")   return runAnalysis();
     if (mode == "estimate")   return runEstimate();
     if (mode == "filtertest") return runFilterTest();
+    if (mode == "report")     return writeReport();
+    if (mode == "figure")     return writeFigures();
     if (mode == "assoc") {
+        // 用法：prog assoc [输出文件] [状态文件] [maskStart] [maskEnd]
         const char* in  = "output/observations.csv";
         const char* out = (argc > 2) ? argv[2] : "output/observations_filled.csv";
-        return postProcessObservations(in, out);
+        const char* st  = (argc > 3) ? argv[3] : "output/states.csv";
+        int ms = (argc > 4) ? atoi(argv[4]) : -1;
+        int me = (argc > 5) ? atoi(argv[5]) : -1;
+        return postProcessObservations(in, out, st, ms, me);
     }
     if (mode == "states") {
         int ms = (argc > 2) ? atoi(argv[2]) : -1;

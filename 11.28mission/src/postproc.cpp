@@ -69,7 +69,8 @@ bool loadRows(const char* path, vector<Row>& rows) {
 
 }  // namespace
 
-int postProcessObservations(const char* inPath, const char* outPath) {
+int postProcessObservations(const char* inPath, const char* outPath,
+                            const char* statesPath, int maskStart, int maskEnd) {
     vector<Row> rows;
     if (!loadRows(inPath, rows)) {
         printf("读不到 %s\n", inPath);
@@ -115,11 +116,15 @@ int postProcessObservations(const char* inPath, const char* outPath) {
 
     // ---- 逐帧分配板号
     const char* name[3] = {"minus", "middle", "plus"};
+    auto maskedFrame = [&](int f) {
+        return (maskStart >= 0 && f >= maskStart && f < maskEnd);
+    };
     const double target[3] = {-0.102, 0.0, 0.102};
     int cntPlate[3] = {0, 0, 0}, cntUnknown = 0;
 
     for (auto& r : rows) {
         int f = r.frame_id;
+        if (maskedFrame(f)) { r.plate_id = "unknown"; continue; }   // 屏蔽帧不参与关联
         if (!r.pnp_valid || !okOf[f]) { r.plate_id = "unknown"; ++cntUnknown; continue; }
 
         double h = (r.tvec - Cof[f]).dot(Aof[f]);
@@ -136,7 +141,7 @@ int postProcessObservations(const char* inPath, const char* outPath) {
     // 读取 states.csv，只有状态为 valid 的帧，其候选才算“参与状态估计”
     vector<char> validFrame(maxFrame + 1, 0);
     {
-        ifstream st("output/states.csv");
+        ifstream st(statesPath);
         if (st.is_open()) {
             string line;
             getline(st, line);
@@ -213,6 +218,7 @@ int postProcessObservations(const char* inPath, const char* outPath) {
            "distance_raw_m,distance_filtered_m,reason\n";
 
     for (auto& r : rows) {
+        if (maskedFrame(r.frame_id)) continue;   // 屏蔽帧不写候选记录
         char line[512];
         char f14[16];
         snprintf(f14, sizeof(f14), "%.6f", r.filt);

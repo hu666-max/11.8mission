@@ -17,6 +17,8 @@ add_executable(11.28work_demo
     src/estimator.cpp
     src/filter_test.cpp
     src/postproc.cpp
+    src/report.cpp
+    src/figure.cpp
 )
 target_include_directories(11.28work_demo PRIVATE ${OpenCV_INCLUDE_DIRS} src)
 target_link_libraries(11.28work_demo PRIVATE ${OpenCV_LIBS})
